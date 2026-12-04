@@ -268,7 +268,7 @@ func registerMiscEndpoints(mux *http.ServeMux, auth func(http.HandlerFunc) http.
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		if _, err := client.UpdateBlocklist(ctx, people[0], action); err != nil {
+		if _, err := client.UpdateBlocklist(ctx, people[0], action, ""); err != nil {
 			jsonFail(w)(http.StatusBadGateway, fmt.Sprintf("%s failed: %v", req.Action, err))
 			return
 		}
