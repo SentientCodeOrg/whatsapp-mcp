@@ -196,7 +196,7 @@ def list_messages(
     query: str | None = None,
     limit: int = 50,
     page: int = 0,
-    include_context: bool = True,
+    include_context: bool = False,
     context_before: int = 1,
     context_after: int = 1,
     sort_by: str = "newest",
@@ -213,7 +213,7 @@ def list_messages(
         query: Search term to filter messages by content
         limit: Max messages to return (default 50, max 500)
         page: Page number for pagination (default 0)
-        include_context: Include surrounding messages for context (default True)
+        include_context: Include surrounding messages for context (default False; turn on only when the thread around each message is needed)
         context_before: Messages to include before each match (default 1)
         context_after: Messages to include after each match (default 1)
         sort_by: "newest" (default, most recent first) or "oldest" (chronological)
