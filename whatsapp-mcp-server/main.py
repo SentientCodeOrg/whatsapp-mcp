@@ -2,6 +2,7 @@ import os
 import signal
 import sys
 import tempfile
+from datetime import datetime
 from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP, Image
@@ -13,6 +14,7 @@ from mcp_config import resolve_host, resolve_port, resolve_transport
 from parent_watchdog import install_stdio_parent_watchdog
 from whatsapp import (
     MESSAGES_DB_PATH,
+    bridge_call,
     msg_to_dict,
 )
 from whatsapp import (
@@ -35,6 +37,9 @@ from whatsapp import (
 )
 from whatsapp import (
     get_message_receipts as whatsapp_get_message_receipts,
+)
+from whatsapp import (
+    get_poll_results as whatsapp_get_poll_results,
 )
 from whatsapp import (
     get_sender_name as whatsapp_get_sender_name,
@@ -62,12 +67,6 @@ from whatsapp import (
 )
 from whatsapp import (
     send_reaction as whatsapp_send_reaction,
-)
-from whatsapp import (
-    bridge_call,
-)
-from whatsapp import (
-    get_poll_results as whatsapp_get_poll_results,
 )
 
 # Initialize FastMCP server. Env-var handling is deferred to the __main__ block
@@ -187,40 +186,115 @@ def get_contact(
     }
 
 
+def _compact_message(m: dict[str, Any], with_chat: bool) -> dict[str, Any]:
+    """One message with only what a reader needs; empty fields are left out."""
+    d: dict[str, Any] = {"id": m["id"], "t": m["timestamp"][:16].replace("T", " "), "from": m["sender_display"]}
+    if with_chat:
+        d["chat"] = m["chat_name"] or m["chat_jid"]
+    if m["content"]:
+        d["text"] = m["content"]
+    if m["media_type"] and m["media_type"] != "reaction":
+        d["media"] = m["media_type"]
+    if m["reaction_to_message_id"]:
+        d["reaction_to"] = m["reaction_to_message_id"]
+    if m["quoted_message_id"]:
+        d["quoted"] = m["quoted_message_id"]
+    if m["edited_at"]:
+        d["edited"] = True
+    if m["forwarded"]:
+        d["forwarded"] = True
+    return d
+
+
+def _resolve_chat(chat: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Chat name or JID -> (chat, None), or (None, error with candidates)."""
+    if "@" in chat:
+        found = whatsapp_get_chat(chat, False)
+        return (found or {"jid": chat, "name": None}), None
+    candidates = whatsapp_list_chats(query=chat, limit=10, include_last_message=False)
+    exact = [c for c in candidates if (c["name"] or "").casefold() == chat.casefold()]
+    pick = exact or candidates
+    if len(pick) == 1:
+        return pick[0], None
+    return None, {
+        "error": f"{'No chat matches' if not pick else 'Several chats match'} {chat!r}: pass one of these as chat",
+        "candidates": [{"jid": c["jid"], "name": c["name"]} for c in pick],
+    }
+
+
+def _later(a: str | None, b: str | None) -> str | None:
+    """The later of two ISO-8601 strings (either may be None or naive)."""
+    if not a or not b:
+        return a or b
+    da, db = (datetime.fromisoformat(x).replace(tzinfo=None) for x in (a, b))
+    return a if da >= db else b
+
+
 @mcp.tool()
 def list_messages(
     after: str | None = None,
     before: str | None = None,
     sender_phone_number: str | None = None,
+    chat: str | None = None,
     chat_jid: str | None = None,
     query: str | None = None,
+    unread_only: bool = False,
     limit: int = 50,
     page: int = 0,
     include_context: bool = False,
     context_before: int = 1,
     context_after: int = 1,
-    sort_by: str = "newest",
-) -> list[dict[str, Any]]:
-    """Get WhatsApp messages matching specified criteria with optional context.
+    sort_by: str | None = None,
+    verbose: bool = False,
+) -> Any:
+    """Get WhatsApp messages, compact by default.
 
-    Each message includes sender_display showing "Name (phone)" for easy identification.
+    Returns {"chat": {jid, name} when one chat is read, "messages": [...], "next_page": n or null}.
+    Each message has id, t ("YYYY-MM-DD HH:MM", local time), from ("Name (phone)" or "Me"), text,
+    and only when set: chat (when no single chat is read), media, reaction_to, quoted, edited, forwarded.
+    To read a chat over a period, one call is enough: chat="Group name", after="2026-01-01".
 
     Args:
         after: ISO-8601 date string (e.g., "2026-01-01" or "2026-01-01T09:00:00")
         before: ISO-8601 date string (e.g., "2026-01-09" or "2026-01-09T18:00:00")
         sender_phone_number: Phone number to filter by sender (e.g., "12025551234")
-        chat_jid: Chat JID to filter by (e.g., "12025551234@s.whatsapp.net" or group JID)
+        chat: Chat name (case-insensitive, exact name preferred) or JID. If several chats match,
+            returns {"error", "candidates": [{jid, name}]} so you can pick one.
+        chat_jid: Chat JID to filter by (same as chat with a JID)
         query: Search term to filter messages by content
+        unread_only: Only messages after the chat's read marker (needs chat or chat_jid)
         limit: Max messages to return (default 50, max 500)
         page: Page number for pagination (default 0)
         include_context: Include surrounding messages for context (default False; turn on only when the thread around each message is needed)
         context_before: Messages to include before each match (default 1)
         context_after: Messages to include after each match (default 1)
-        sort_by: "newest" (default, most recent first) or "oldest" (chronological)
+        sort_by: "oldest" (chronological) or "newest". Default: oldest when after or unread_only is set, else newest.
+        verbose: Return the full per-message dictionaries (sender_jid, sender_phone, chat_jid, ...) as a plain list
     """
     # Cap limit at 500 to prevent excessive queries
     limit = max(1, min(limit, 500))
     page = max(0, page)
+
+    the_chat = None
+    if chat or chat_jid:
+        the_chat, error = _resolve_chat(chat_jid or chat)
+        if error:
+            return error
+        chat_jid = the_chat["jid"]
+
+    note = None
+    if unread_only:
+        if not the_chat:
+            return {"error": "unread_only needs chat or chat_jid"}
+        marker = the_chat.get("last_read_time")
+        if marker:
+            after = _later(after, marker)
+        else:
+            note = "This chat has no read marker: showing every message in range"
+
+    if sort_by is None:
+        sort_by = "oldest" if (after or unread_only) else "newest"
+
     messages = whatsapp_list_messages(
         after=after,
         before=before,
@@ -234,7 +308,18 @@ def list_messages(
         context_after=context_after,
         sort_by=sort_by,
     )
-    return messages
+    if verbose:
+        return messages
+
+    result: dict[str, Any] = {}
+    if the_chat:
+        result["chat"] = {"jid": the_chat["jid"], "name": the_chat.get("name")}
+    if note:
+        result["note"] = note
+    result["messages"] = [_compact_message(m, with_chat=the_chat is None) for m in messages]
+    # Context rows can push past limit, so compare against the matches asked for.
+    result["next_page"] = page + 1 if len(messages) >= limit else None
+    return result
 
 
 @mcp.tool()
@@ -242,7 +327,7 @@ def list_chats(
     query: str | None = None,
     limit: int = 50,
     page: int = 0,
-    include_last_message: bool = True,
+    include_last_message: bool = False,
     sort_by: str = "last_active",
 ) -> list[dict[str, Any]]:
     """Get WhatsApp chats matching specified criteria.
@@ -251,16 +336,17 @@ def list_chats(
         query: Search term to filter chats by name or JID
         limit: Max chats to return (default 50, max 200)
         page: Page number for pagination (default 0)
-        include_last_message: Include the last message in each chat (default True)
+        include_last_message: Include the last message in each chat (default False)
         sort_by: "last_active" (default, most recent first) or "name" (alphabetical)
 
     Returns:
         Chat dictionaries with jid, name, is_group, last_message_time, last_message,
-        last_sender, last_is_from_me, last_read_time and unread. `last_read_time` is
-        how far the chat has been read on any device (null if never reported); `unread`
-        is true when the last message is inbound and newer than that marker, so chats
-        already read on the phone are not reported as unread. Numeric fallback names
-        are resolved from local contacts when possible, even while the bridge is offline.
+        last_sender, last_is_from_me, last_read_time and unread; fields that are null
+        or false are left out. `last_read_time` is how far the chat has been read on
+        any device (missing if never reported); `unread` is true when the last message
+        is inbound and newer than that marker, so chats already read on the phone are
+        not reported as unread. Numeric fallback names are resolved from local contacts
+        when possible, even while the bridge is offline.
     """
     # Cap limit at 200 to prevent excessive queries
     limit = max(1, min(limit, 200))
@@ -268,7 +354,8 @@ def list_chats(
     chats = whatsapp_list_chats(
         query=query, limit=limit, page=page, include_last_message=include_last_message, sort_by=sort_by
     )
-    return chats
+    # null, false and 0 (last_is_from_me) carry nothing: leave them out
+    return [{k: v for k, v in c.items() if v not in (None, False, "")} for c in chats]
 
 
 @mcp.tool()
