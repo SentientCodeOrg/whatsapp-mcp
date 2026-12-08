@@ -2739,7 +2739,9 @@ func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, message
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
 	mediaData, err := downloadWithRefresh(ctx, downloader,
-		func(ctx context.Context, media *MediaDownloader) ([]byte, error) { return downloadMediaData(ctx, client, media) },
+		func(ctx context.Context, media *MediaDownloader) ([]byte, error) {
+			return downloadMediaData(ctx, client, media)
+		},
 		func(ctx context.Context) (string, error) {
 			chat, parseErr := types.ParseJID(chatJID)
 			if parseErr != nil {
