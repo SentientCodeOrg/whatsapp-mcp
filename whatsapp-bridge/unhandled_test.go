@@ -89,7 +89,8 @@ func TestHandleMessage_UnhandledTypeIsStoredWithItsText(t *testing.T) {
 	if err := ms.db.QueryRow("SELECT content FROM messages WHERE id = ?", "poll-1").Scan(&content); err != nil {
 		t.Fatalf("unhandled message type must be stored: %v", err)
 	}
-	if content != "Pizza or curry?" {
+	// Local: our extractTextContent renders polls, so check the question is there.
+	if !strings.Contains(content, "Pizza or curry?") {
 		t.Fatalf("content = %q", content)
 	}
 }

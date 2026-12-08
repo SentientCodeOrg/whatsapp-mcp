@@ -27,6 +27,10 @@ var housekeepingFields = map[protoreflect.Name]bool{
 	"placeholderMessage": true, "groupRootKeyShare": true, "rootSecretDistributeMessage": true,
 	"stickerSyncRmrMessage": true, "messageHistoryBundle": true, "messageHistoryNotice": true,
 	"acp2SettingMessage": true, "botPlatformRegistrationSuccessMessage": true,
+	// Local: location pins stay unstored and reach the webhook only through
+	// forwardLocation (WEBHOOK_MEDIA_TYPES "location"); a live location sends an
+	// update every few seconds, which must not become a row each.
+	"locationMessage": true, "liveLocationMessage": true,
 }
 
 // String fields that hold text a person would read.

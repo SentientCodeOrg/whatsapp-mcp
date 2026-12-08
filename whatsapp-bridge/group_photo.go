@@ -91,7 +91,7 @@ func registerGroupPhotoEndpoint(mux *http.ServeMux, auth func(http.HandlerFunc) 
 				return
 			}
 			img, _, err := image.Decode(f)
-			f.Close()
+			_ = f.Close()
 			if err != nil {
 				fail(http.StatusBadRequest, "the image must be a JPEG, PNG or GIF")
 				return
