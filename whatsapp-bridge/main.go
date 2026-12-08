@@ -1685,6 +1685,17 @@ func handleMessageEdit(client *whatsmeow.Client, messageStore *MessageStore, evt
 	}
 }
 
+// registeredLID returns the LID of the first registered match. IsOnWhatsApp
+// queries in LID addressing mode, so a registered number comes back as its LID.
+func registeredLID(matches []types.IsOnWhatsAppResponse) types.JID {
+	for _, match := range matches {
+		if match.IsIn && match.JID.Server == types.HiddenUserServer {
+			return match.JID
+		}
+	}
+	return types.JID{}
+}
+
 // resolveRecipientJID parses a phone number or JID string and resolves PN -> LID
 // for personal chats before sending.
 func resolveRecipientJID(ctx context.Context, client *whatsmeow.Client, recipient string) (types.JID, error) {
@@ -1715,6 +1726,17 @@ func resolveRecipientJID(ctx context.Context, client *whatsmeow.Client, recipien
 			// Cache miss or cache error — ask the WhatsApp server.
 			if lidErr != nil {
 				fmt.Printf("Warning: LID cache lookup failed for %s: %v, falling back to server\n", recipientJID, lidErr)
+			}
+			// The contact query discovers numbers never written to and persists
+			// their PN -> LID mapping; GetUserInfo alone may return no LID for them.
+			matches, lookupErr := client.IsOnWhatsApp(ctx, []string{"+" + recipientJID.User})
+			if lookupErr == nil {
+				if resolved := registeredLID(matches); !resolved.IsEmpty() {
+					fmt.Printf("Resolved %s -> %s (contact query)\n", recipientJID, resolved)
+					return resolved, nil
+				}
+			} else {
+				fmt.Printf("Warning: contact lookup failed for %s: %v\n", recipientJID, lookupErr)
 			}
 			info, infoErr := client.GetUserInfo(ctx, []types.JID{recipientJID})
 			if infoErr != nil {
