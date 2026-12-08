@@ -90,7 +90,7 @@ func TestMaxMessageTimestamp_PicksLatestInstant(t *testing.T) {
 		id string
 		ts time.Time
 	}{{"a", dstEarlier}, {"b", dstLater}} {
-		if err := ms.StoreMessage(m.id, jid, phonePN.User, "x", m.ts, false, "", "", "", nil, nil, nil, 0, ""); err != nil {
+		if err := ms.StoreMessage(m.id, jid, phonePN.User, "x", m.ts, false, "", "", "", nil, nil, nil, 0, "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -205,7 +205,7 @@ func TestMaxMessageTimestamp_PicksLatestWithinMillisecond(t *testing.T) {
 				id string
 				ts time.Time
 			}{{"earlier", tc.earlier}, {"later", tc.later}} {
-				if err := ms.StoreMessage(m.id, jid, phonePN.User, "x", m.ts, false, "", "", "", nil, nil, nil, 0, ""); err != nil {
+				if err := ms.StoreMessage(m.id, jid, phonePN.User, "x", m.ts, false, "", "", "", nil, nil, nil, 0, "", 0); err != nil {
 					t.Fatal(err)
 				}
 			}
